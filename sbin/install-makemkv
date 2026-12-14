@@ -4,11 +4,12 @@
 
 # Usage:
 # install-makemkv              # installs the latest version
-# install-makemkv 1.10.4       # installs a specific version
+# install-makemkv 2.0.0        # installs a specific version
 
 set -euo pipefail
 
-VERSION_MARKER="/usr/local/share/makemkv/installed_version"
+# Older installs of this script kept a version marker file, which could go stale.
+LEGACY_VERSION_MARKER="/usr/local/share/makemkv/installed_version"
 
 echoheader "Debin/Ubuntu MakeMKV Installer"
 
@@ -27,39 +28,66 @@ while [ -z "$MAKEMKVVERSION" ]; do
   read -rp "Could not detect the latest version automatically. Please enter the version of MakeMKV to install: " MAKEMKVVERSION
 done
 
-if [ -r "$VERSION_MARKER" ] && [ "$(cat "$VERSION_MARKER")" = "$MAKEMKVVERSION" ]; then
+# Read the version from the installed binary rather than trusting a marker file.
+INSTALLED_VERSION=""
+if [ -r /usr/bin/makemkvcon ]; then
+  INSTALLED_VERSION=$(grep -aom1 'MakeMKV v[0-9]\+\.[0-9]\+\.[0-9]\+' /usr/bin/makemkvcon | sed 's/MakeMKV v//') || true
+fi
+
+if [ "$INSTALLED_VERSION" = "$MAKEMKVVERSION" ]; then
   echo "MakeMKV ${MAKEMKVVERSION} is already installed. Nothing to do."
   exit 0
 fi
 
-echo "Installing MakeMKV ${MAKEMKVVERSION}"
+echo "Installing MakeMKV ${MAKEMKVVERSION}${INSTALLED_VERSION:+ (currently ${INSTALLED_VERSION})}"
 
 echoheader "Installing Pre-requisites"
-sudo apt install -y build-essential pkg-config libc6-dev libssl-dev libexpat1-dev libavcodec-dev libgl1-mesa-dev qtbase5-dev zlib1g-dev
+sudo apt install -y build-essential pkg-config libc6-dev libssl-dev libexpat1-dev libavcodec-dev libgl1-mesa-dev qtbase5-dev zlib1g-dev curl
+
+WORKDIR=$(mktemp -d -t makemkv.XXXXXX)
+trap 'rm -rf "$WORKDIR"' EXIT
+
+# Download a MakeMKV tarball. The current release lives in /download/, older ones
+# in /download/old/. Unknown versions under /download/ redirect to the latest
+# release, so verify that the final URL is the file we asked for.
+download() {
+  local file="$1" base effective
+  for base in https://www.makemkv.com/download https://www.makemkv.com/download/old; do
+    if effective=$(curl -fsSL -o "$WORKDIR/$file" -w '%{url_effective}' "$base/$file") &&
+      [ "${effective##*/}" = "$file" ]; then
+      echo "Downloaded $effective"
+      return 0
+    fi
+  done
+  echo "ERROR: MakeMKV ${MAKEMKVVERSION} is not available for download ($file)." >&2
+  echo "Older versions are listed at https://www.makemkv.com/download/old/" >&2
+  return 1
+}
 
 echoheader "Downloading installation files"
-mkdir -p /tmp/makemkv/ &&
-  cd /tmp/makemkv/ &&
-  wget -O "makemkv-bin-${MAKEMKVVERSION}.tar.gz" "http://www.makemkv.com/download/makemkv-bin-${MAKEMKVVERSION}.tar.gz" &&
-  wget -O "makemkv-oss-${MAKEMKVVERSION}.tar.gz" "http://www.makemkv.com/download/makemkv-oss-${MAKEMKVVERSION}.tar.gz"
+download "makemkv-oss-${MAKEMKVVERSION}.tar.gz"
+download "makemkv-bin-${MAKEMKVVERSION}.tar.gz"
 
 echoheader "Installing OSS Component"
-cd /tmp/makemkv/ &&
-  tar -zxf "makemkv-oss-${MAKEMKVVERSION}.tar.gz" &&
-  cd "/tmp/makemkv/makemkv-oss-${MAKEMKVVERSION}/" &&
-  ./configure &&
-  make &&
-  sudo make install
+tar -zxf "$WORKDIR/makemkv-oss-${MAKEMKVVERSION}.tar.gz" -C "$WORKDIR"
+cd "$WORKDIR/makemkv-oss-${MAKEMKVVERSION}/"
+./configure
+make
+sudo make install
 
 echoheader "Installing Binary Component"
-cd /tmp/makemkv/ &&
-  tar -zxf "makemkv-bin-${MAKEMKVVERSION}.tar.gz" &&
-  cd "/tmp/makemkv/makemkv-bin-${MAKEMKVVERSION}/" &&
-  make &&
-  sudo make install
+tar -zxf "$WORKDIR/makemkv-bin-${MAKEMKVVERSION}.tar.gz" -C "$WORKDIR"
+cd "$WORKDIR/makemkv-bin-${MAKEMKVVERSION}/"
+make
+sudo make install
 
 echoheader "Removing Installation Files"
-rm -rf /tmp/makemkv/
+cd /
+rm -rf "$WORKDIR"
 
-sudo mkdir -p "$(dirname "$VERSION_MARKER")"
-echo "$MAKEMKVVERSION" | sudo tee "$VERSION_MARKER" >/dev/null
+if [ -e "$LEGACY_VERSION_MARKER" ]; then
+  sudo rm -f "$LEGACY_VERSION_MARKER"
+  sudo rmdir --ignore-fail-on-non-empty "$(dirname "$LEGACY_VERSION_MARKER")"
+fi
+
+echo "MakeMKV ${MAKEMKVVERSION} installed."
