@@ -2,13 +2,14 @@
 
 # Update Ubuntu packages, Snaps, Flatpaks, GRUB, Scripts, Rust, Node.js packages, and Composer packages.
 
-echoheader "Upgrading System Packages"
+echoheader "Upgrading Apt Packages"
 sudo apt update && sudo apt full-upgrade -y -f -u && sudo apt autoremove --purge && sudo apt clean
 
-if commandExists snap; then
-  echoheader "Upgrading Snaps"
-  sudo snap refresh
-fi
+# Snaps are stupid.
+# if commandExists snap; then
+#   echoheader "Upgrading Snaps"
+#   sudo snap refresh
+# fi
 
 if commandExists flatpak; then
   echoheader "Upgrading Flatpaks"
